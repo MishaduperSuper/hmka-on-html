@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HMKA — браузерный терминал</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      font-family: "Courier New", Courier, monospace;
+      background: #0b0b0b;
+      color: #e6e6e6;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 24px;
+      min-height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      background: #0b0b0b;
+    }
+
+    .app {
+      width: min(980px, 100%);
+      display: grid;
+      gap: 16px;
+    }
+
+    header {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    header h1 {
+      font-size: 24px;
+      margin: 0;
+    }
+
+    header p {
+      margin: 0;
+      color: #9aa0a6;
+    }
+
+    .terminal {
+      background: #000;
+      border: 1px solid #222;
+      border-radius: 12px;
+      padding: 16px;
+      min-height: 360px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: 0 16px 32px rgba(0, 0, 0, 0.35);
+    }
+
+    #history {
+      flex: 1;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      line-height: 1.5;
+      font-size: 14px;
+    }
+
+    .entry {
+      margin-bottom: 8px;
+    }
+
+    .entry .prompt {
+      color: #37d67a;
+    }
+
+    .entry .error {
+      color: #ff6b6b;
+    }
+
+    .input-row {
+      display: flex;
+      gap: 12px;
+      align-items: stretch;
+    }
+
+    #commandInput {
+      flex: 1;
+      background: #0f0f0f;
+      border: 1px solid #2b2b2b;
+      border-radius: 8px;
+      color: #e6e6e6;
+      padding: 10px 12px;
+      font-size: 14px;
+      resize: vertical;
+      min-height: 44px;
+    }
+
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+      gap: 10px;
+    }
+
+    button {
+      background: #1f1f1f;
+      color: #e6e6e6;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 10px 12px;
+      cursor: pointer;
+      font-weight: 600;
+    }
+
+    button:hover {
+      background: #2a2a2a;
+    }
+
+    .script-panel {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    }
+
+    #scriptName {
+      background: #0f0f0f;
+      border: 1px solid #2b2b2b;
+      border-radius: 8px;
+      color: #e6e6e6;
+      padding: 10px 12px;
+      font-size: 14px;
+    }
+
+    #scriptsList {
+      background: #0f0f0f;
+      border: 1px solid #2b2b2b;
+      border-radius: 8px;
+      color: #e6e6e6;
+      padding: 10px 12px;
+      font-size: 14px;
+      width: 100%;
+    }
+
+    footer {
+      color: #6d747a;
+      font-size: 12px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <h1>HMKA — браузерный терминал</h1>
+      <p>Alpha-версия языка HMKA: вводите команды построчно, сохраняйте скрипты и скачивайте .hmka.</p>
+    </header>
+
+    <section class="terminal">
+      <div id="history"></div>
+      <div class="input-row">
+        <textarea id="commandInput" rows="2" placeholder="Введите команду HMKA и нажмите Enter..."></textarea>
+        <button id="runButton">▶ Run</button>
+      </div>
+      <div class="controls">
+        <button id="saveButton">💾 Save script</button>
+        <button id="loadButton">📂 Load script</button>
+        <button id="downloadButton">⬇ Download .hmka</button>
+        <button id="clearButton">🧹 Clear</button>
+      </div>
+      <div class="script-panel">
+        <input id="scriptName" type="text" placeholder="Имя скрипта (например, demo)" />
+        <select id="scriptsList">
+          <option value="">Нет сохранённых скриптов</option>
+        </select>
+      </div>
+    </section>
+
+    <footer>
+      Поддерживаемые команды: write.("text"), peremennay.x = 12, write.(peremennay.a + peremennay.b)
+    </footer>
+  </div>
+
+  <script>
+    // Простая реализация HMKA-интерпретатора и терминала
+    const historyEl = document.getElementById("history");
+    const commandInput = document.getElementById("commandInput");
+    const runButton = document.getElementById("runButton");
+    const saveButton = document.getElementById("saveButton");
+    const loadButton = document.getElementById("loadButton");
+    const downloadButton = document.getElementById("downloadButton");
+    const clearButton = document.getElementById("clearButton");
+    const scriptNameInput = document.getElementById("scriptName");
+    const scriptsList = document.getElementById("scriptsList");
+
+    const HMKA_STORAGE_KEY = "hmka_scripts";
+
+    const hmkaState = {
+      variables: {},
+      scriptLines: []
+    };
+
+    const appendToHistory = (text, options = {}) => {
+      const entry = document.createElement("div");
+      entry.className = "entry";
+
+      if (options.isCommand) {
+        const prompt = document.createElement("div");
+        prompt.className = "prompt";
+        prompt.textContent = `> ${text}`;
+        entry.appendChild(prompt);
+      } else if (options.isError) {
+        const errorLine = document.createElement("div");
+        errorLine.className = "error";
+        errorLine.textContent = text;
+        entry.appendChild(errorLine);
+      } else {
+        entry.textContent = text;
+      }
+
+      historyEl.appendChild(entry);
+      historyEl.scrollTop = historyEl.scrollHeight;
+    };
+
+    const updateScriptsList = () => {
+      const saved = JSON.parse(localStorage.getItem(HMKA_STORAGE_KEY) || "{}");
+      const names = Object.keys(saved);
+      scriptsList.innerHTML = "";
+
+      if (!names.length) {
+        const option = document.createElement("option");
+        option.value = "";
+        option.textContent = "Нет сохранённых скриптов";
+        scriptsList.appendChild(option);
+        return;
+      }
+
+      const placeholder = document.createElement("option");
+      placeholder.value = "";
+      placeholder.textContent = "Выберите скрипт";
+      scriptsList.appendChild(placeholder);
+
+      names.forEach((name) => {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        scriptsList.appendChild(option);
+      });
+    };
+
+    const parseValue = (rawValue) => {
+      const trimmed = rawValue.trim();
+
+      if (/^".*"$/.test(trimmed)) {
+        return trimmed.slice(1, -1);
+      }
+
+      if (/^-?\d+(\.\d+)?$/.test(trimmed)) {
+        return Number(trimmed);
+      }
+
+      if (/^peremennay\.[a-zA-Z_][\w]*$/.test(trimmed)) {
+        const key = trimmed.split(".")[1];
+        if (!(key in hmkaState.variables)) {
+          throw new Error(`Переменная ${key} не определена`);
+        }
+        return hmkaState.variables[key];
+      }
+
+      throw new Error("Неверное значение: поддерживаются строки, числа и переменные.");
+    };
+
+    const evaluateExpression = (expression) => {
+      const parts = expression.split("+").map((part) => part.trim()).filter(Boolean);
+
+      if (!parts.length) {
+        throw new Error("Пустое выражение");
+      }
+
+      const values = parts.map(parseValue);
+      const hasString = values.some((value) => typeof value === "string");
+
+      if (hasString) {
+        return values.map(String).join("");
+      }
+
+      return values.reduce((sum, value) => sum + Number(value), 0);
+    };
+
+    const executeLine = (line) => {
+      const trimmed = line.trim();
+      if (!trimmed) {
+        return;
+      }
+
+      appendToHistory(trimmed, { isCommand: true });
+
+      const writeMatch = trimmed.match(/^write\.\((.+)\)$/);
+      if (writeMatch) {
+        const expression = writeMatch[1];
+        const result = evaluateExpression(expression);
+        appendToHistory(String(result));
+        return;
+      }
+
+      const assignmentMatch = trimmed.match(/^peremennay\.([a-zA-Z_][\w]*)\s*=\s*(.+)$/);
+      if (assignmentMatch) {
+        const name = assignmentMatch[1];
+        const value = parseValue(assignmentMatch[2]);
+        hmkaState.variables[name] = value;
+        appendToHistory(`Переменная ${name} = ${JSON.stringify(value)}`);
+        return;
+      }
+
+      throw new Error("Неизвестная команда. Используйте write.(...), peremennay.x = ...");
+    };
+
+    const runCommand = () => {
+      const line = commandInput.value.trim();
+      if (!line) {
+        return;
+      }
+
+      try {
+        executeLine(line);
+        hmkaState.scriptLines.push(line);
+      } catch (error) {
+        appendToHistory(`Ошибка: ${error.message}`, { isError: true });
+      }
+
+      commandInput.value = "";
+      commandInput.focus();
+    };
+
+    const saveScript = () => {
+      const name = scriptNameInput.value.trim();
+      if (!name) {
+        appendToHistory("Ошибка: укажите имя скрипта для сохранения.", { isError: true });
+        return;
+      }
+
+      const saved = JSON.parse(localStorage.getItem(HMKA_STORAGE_KEY) || "{}");
+      saved[name] = hmkaState.scriptLines;
+      localStorage.setItem(HMKA_STORAGE_KEY, JSON.stringify(saved));
+      updateScriptsList();
+      appendToHistory(`Скрипт "${name}" сохранён.`);
+    };
+
+    const loadScript = () => {
+      const selected = scriptsList.value;
+      if (!selected) {
+        appendToHistory("Ошибка: выберите скрипт для загрузки.", { isError: true });
+        return;
+      }
+
+      const saved = JSON.parse(localStorage.getItem(HMKA_STORAGE_KEY) || "{}");
+      const lines = saved[selected];
+      if (!lines) {
+        appendToHistory("Ошибка: скрипт не найден.", { isError: true });
+        return;
+      }
+
+      appendToHistory(`Загружен скрипт "${selected}" (${lines.length} строк).`);
+      hmkaState.scriptLines = [...lines];
+      commandInput.value = lines.join("\n");
+    };
+
+    const downloadScript = () => {
+      if (!hmkaState.scriptLines.length) {
+        appendToHistory("Ошибка: нет команд для скачивания.", { isError: true });
+        return;
+      }
+
+      const name = scriptNameInput.value.trim() || "script";
+      const content = hmkaState.scriptLines.join("\n");
+      const blob = new Blob([content], { type: "text/plain" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${name}.hmka`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      appendToHistory(`Скрипт ${name}.hmka скачан.`);
+    };
+
+    const clearTerminal = () => {
+      historyEl.innerHTML = "";
+      hmkaState.scriptLines = [];
+      appendToHistory("Терминал очищен.");
+    };
+
+    runButton.addEventListener("click", runCommand);
+
+    commandInput.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.shiftKey) {
+        event.preventDefault();
+        runCommand();
+      }
+    });
+
+    saveButton.addEventListener("click", saveScript);
+    loadButton.addEventListener("click", loadScript);
+    downloadButton.addEventListener("click", downloadScript);
+    clearButton.addEventListener("click", clearTerminal);
+
+    updateScriptsList();
+    appendToHistory("Добро пожаловать в HMKA! Введите команду и нажмите Enter.");
+  </script>
+</body>
+</html>
